@@ -7,7 +7,7 @@ Many thanks to Christian Haas for the help with this
 
 import logging
 from bisect import bisect_left
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +22,7 @@ LOGGER.addHandler(logging.NullHandler())
 # are derived from Haas et. al (2017): http://dx.doi.org/10.1002/2017GL075434
 # Supplementary figure S2
 HAAS_2017_INTERCEPT = 13.404
-HAAS_2017_AMPLITUDE= 1366.4
+HAAS_2017_AMPLITUDE = 1366.4
 HAAS_2017_CHANGE_RATE = -0.98229
 
 # in Pandas 3.0+ the default timestamp resolution is MICROseconds
@@ -32,29 +32,11 @@ else:
     USE_MICROSECONDS = False
 
 # instrument constants and lookup-tables
-SURVEY_UNITS = {
-    0: "meters",
-    1: "feet"
-}
-DIPOLE_MODES = {
-    0: "vertical",
-    1: "horizontal",
-    2: "both"
-}
-SURVEY_MODES = {
-    0: "auto",
-    1: "wheel",
-    2: "manual"
-}
-EM31_COMPONENTS = {
-    0: "both",
-    1: "inphase",
-    2: "conductivity"
-}
-EM31_SUBTYPES = {
-    0: "standard",
-    1: "short 2m"
-}
+SURVEY_UNITS = {0: "meters", 1: "feet"}
+DIPOLE_MODES = {0: "vertical", 1: "horizontal", 2: "both"}
+SURVEY_MODES = {0: "auto", 1: "wheel", 2: "manual"}
+EM31_COMPONENTS = {0: "both", 1: "inphase", 2: "conductivity"}
+EM31_SUBTYPES = {0: "standard", 1: "short 2m"}
 NMEA_TYPES = {
     0: "GGA/GSA",
     1: "GGA",
@@ -63,7 +45,7 @@ NMEA_TYPES = {
     4: "LLQ",
     5: "GLL",
     6: "GGK",
-    7: "Leica TPS"
+    7: "Leica TPS",
 }
 # Pandas dtypes (instead of instantiating a new one each time)
 PD_STR = pd.StringDtype()
@@ -73,13 +55,16 @@ PD_UINT32 = pd.UInt32Dtype()
 PD_FLOAT32 = pd.Float32Dtype()
 PD_FLOAT64 = pd.Float64Dtype()
 
+
 class EM31GPSError(ValueError):
     """Raised when no valid GPS Positioning ($GNGGA) data found"""
+
     def __init__(self, message):
         super().__init__(message)
+
     def __str__(self):
         return super().__str__()
-    
+
 
 def text_to_bits(text, encoding="latin-1", errors="surrogatepass"):
     """
@@ -88,7 +73,10 @@ def text_to_bits(text, encoding="latin-1", errors="surrogatepass"):
     bits = bin(int.from_bytes(text.encode(encoding, errors), "big"))[2:]
     return bits.zfill(8 * ((len(bits) + 7) // 8))
 
-def get_measurements_before_after_comment(measurement_indices: list, comment_line_num: int) -> tuple:
+
+def get_measurements_before_after_comment(
+    measurement_indices: list, comment_line_num: int
+) -> tuple:
     """
     When Pete makes a comment while surveying, he wants the measurement before and after the comment
     in order to get a good location fix
@@ -145,7 +133,7 @@ def read_data(filename, gps_tol=1, encoding="latin-1"):
     # only the H31 data seems to have the instrument subtype
     if instrument == "NAV31":
         em_subtype = EM31_SUBTYPES.get(int(header_1[19]))
-    idx += 1 # done with row 1
+    idx += 1  # done with row 1
     # second header row
     header_2 = raw_data[idx]
     if not header_2.startswith("H "):
@@ -156,31 +144,33 @@ def read_data(filename, gps_tol=1, encoding="latin-1"):
     try:
         assert file_label == filename.stem
     except AssertionError:
-        LOGGER.warning(f"Filename/Internal label mismatch for file {filename.resolve()}: {filename.stem!r} vs {file_label!r}")
-    tws = header_2[11:18] # Time/Wheel/Samples depends on survey_mode
+        LOGGER.warning(
+            f"Filename/Internal label mismatch for file {filename.resolve()}: {filename.stem!r} vs {file_label!r}"
+        )
+    tws = header_2[11:18]  # Time/Wheel/Samples depends on survey_mode
     if survey_mode in ["auto", "wheel"]:
         # auto: time increment in seconds
         # wheel: wheel increment in user units
-        tws = float(tws) 
+        tws = float(tws)
     elif survey_mode == "manual":
         # manual: samples/reading (int?)
         tws = int(tws)
     # extra flag for NAV31
     if instrument == "NAV31":
         file_tag = "original" if int(header_2[21]) == 0 else "possibly-modified"
-    idx += 1 # done with row 2
+    idx += 1  # done with row 2
     # 3rd header row if NAV31
     if instrument == "NAV31":
         header_3 = raw_data[idx]
         if not header_3.startswith("G"):
             LOGGER.error("Missing header 3rd row for datafile type NAV31")
             return 1
-        gps_xoffset = float(header_3[1:8]) # Offset of GPS Antenna in X direction
-        gps_yoffset = float(header_3[8:15]) # Offset of GPS Antenna in Y direction
+        gps_xoffset = float(header_3[1:8])  # Offset of GPS Antenna in X direction
+        gps_yoffset = float(header_3[8:15])  # Offset of GPS Antenna in Y direction
         nmea_type = NMEA_TYPES.get(int(header_3[19]))
-        idx += 1 # done with row 3
+        idx += 1  # done with row 3
     # after the header rows the survey line metadata starts and is usually 4 lines
-    survey_meta = raw_data[idx:idx+4]
+    survey_meta = raw_data[idx : idx + 4]
     # the first chars in each line put together must be LBAZ
     assert "".join([line[0] for line in survey_meta]) == "LBAZ"
     # we don't really care about anything except the Z (time) information
@@ -190,25 +180,27 @@ def read_data(filename, gps_tol=1, encoding="latin-1"):
         return 1
     ddmmyyyy = time_meta[1:9]
     # hhmmss = time_meta[10:20].strip() #TODO: check if not useful
-    idx += 4 # done with survey metadata
+    idx += 4  # done with survey metadata
     # after the survey metadata is the timer information (epoch)
     epoch_meta = raw_data[idx]
     if not epoch_meta.startswith("*"):
         LOGGER.error("Epoch information missing from header")
         return 1
-    epoch_time = epoch_meta[1:13] # precise computer time (local timezone probably)
-    epoch_ms = int(epoch_meta[13:23]) # datalogger reference epoch (?)
+    epoch_time = epoch_meta[1:13]  # precise computer time (local timezone probably)
+    epoch_ms = int(epoch_meta[13:23])  # datalogger reference epoch (?)
     epoch_ts = datetime.strptime(f"{ddmmyyyy} {epoch_time}", "%d%m%Y %H:%M:%S.%f")
     # Extract the measurements and gps
-    meas_df = extract_measurements(raw_data, epoch_ms, epoch_ts, em_component, instrument, encoding)
+    meas_df = extract_measurements(
+        raw_data, epoch_ms, epoch_ts, em_component, instrument, encoding
+    )
     gps_df = extract_gps(raw_data, epoch_ms, epoch_ts)
-    LOGGER.info('Interpolating GPS data...')
+    LOGGER.info("Interpolating GPS data...")
     gps_interp = interpolate_gps(gps_df, 3413, 1e-3)
     # new in Pandas 3.0+
     if USE_MICROSECONDS:
-        gps_interp['time_sys'] = gps_interp['time_sys'].astype('datetime64[us]')
+        gps_interp["time_sys"] = gps_interp["time_sys"].astype("datetime64[us]")
     # Merge based on time
-    LOGGER.info('Merging EM31 data with interpolated GPS data...')
+    LOGGER.info("Merging EM31 data with interpolated GPS data...")
     em31_merged = pd.merge_asof(
         meas_df,
         gps_interp,
@@ -234,13 +226,15 @@ def read_data(filename, gps_tol=1, encoding="latin-1"):
             except ValueError:
                 continue
             before, after = get_measurements_before_after_comment(l_nums, comment_idx)
-            LOGGER.info(f"Comment: {raw_data[comment_idx][1:13].strip()!r} data lines: {before, after}")
+            LOGGER.info(
+                f"Comment: {raw_data[comment_idx][1:13].strip()!r} data lines: {before, after}"
+            )
     return em31_merged
 
 
 def interpolate_gps(gps_df, projected_crs=3413, resample_freq_seconds=1e-3):
     """
-    Given a GPS dataframe containing lats, lons, timestamps from GGA NMEA messages from EM31 
+    Given a GPS dataframe containing lats, lons, timestamps from GGA NMEA messages from EM31
     datafile and a desired projected coordinate reference system epsg code:
      - project lons/lats to passed crs
      - interpolate to passed sample_freq (seconds)
@@ -251,19 +245,66 @@ def interpolate_gps(gps_df, projected_crs=3413, resample_freq_seconds=1e-3):
     trans = pyproj.Transformer.from_crs(
         crs_from=pyproj.CRS.from_epsg(4326),
         crs_to=pyproj.CRS.from_epsg(projected_crs),
-        always_xy=True
+        always_xy=True,
     )
-    xs, ys = trans.transform(gps_df['lon'], gps_df['lat'])
+    xs, ys = trans.transform(gps_df["lon"], gps_df["lat"])
     # NB: for longer datafiles and smaller resample_freq_seconds this could
     # produce gigantic tables
-    interp_df = gps_df[['lon', 'lat', 'time_sys']].assign(
-        lon=xs,
-        lat=ys
-    ).set_index('time_sys').resample(f'{resample_freq_seconds:f}s').interpolate()
-    lons, lats = trans.transform(interp_df['lon'], interp_df['lat'], direction='INVERSE')
-    interp_df['lon'] = lons
-    interp_df['lat'] = lats
+    interp_df = (
+        gps_df[["lon", "lat", "time_sys"]]
+        .assign(lon=xs, lat=ys)
+        .set_index("time_sys")
+        .resample(f"{resample_freq_seconds:f}s")
+        .interpolate()
+    )
+    lons, lats = trans.transform(
+        interp_df["lon"], interp_df["lat"], direction="INVERSE"
+    )
+    interp_df["lon"] = lons
+    interp_df["lat"] = lats
     return interp_df.reset_index()
+
+
+def lis_mask(values):
+    """
+    Generated by ChatGPT
+
+    Compute the longest increasing subsequence and detect any indices that break it
+
+    Inputs:
+        values: numpy array of datetimes
+
+    Outputs:
+        mask: boolean array with True meaning belongs to LIS and False meaning erroneous
+
+    Usage:
+        >>> mask = lis_mask(meas_df['time_ds'].to_numpy())
+        >>> cleaned = meas_df.iloc[mask]
+        >>> removed_rows = meas_df.iloc[~mask]
+        >>> print(f"These rows removed:\n{removed_rows}")
+    """
+    values = np.asarray(values)
+    n = len(values)
+    if n == 0:
+        return np.zeros(0, dtype=bool)
+    tails = []
+    tails_idx = np.empty(n, dtype=int)
+    prev = np.full(n, -1, dtype=int)
+    for i, x in enumerate(values):
+        pos = bisect_left(tails, x)
+        if pos == len(tails):
+            tails.append(x)
+        else:
+            tails[pos] = x
+        tails_idx[pos] = i
+        if pos > 0:
+            prev[i] = tails_idx[pos - 1]
+    mask = np.zeros(n, dtype=bool)
+    k = tails_idx[len(tails) - 1]
+    while k != -1:
+        mask[k] = True
+        k = prev[k]
+    return mask
 
 
 def parse_data(text, em_component, instrument, encoding="latin-1"):
@@ -282,8 +323,8 @@ def parse_data(text, em_component, instrument, encoding="latin-1"):
         meas_read2 = float(text[7:12])
         meas_time = int(text[13:23])
     except ValueError:
-        # in R31 provided by CEMSI partners, some strange 
-        # characters interrupt instrument data so we skip 
+        # in R31 provided by CEMSI partners, some strange
+        # characters interrupt instrument data so we skip
         # those rows
         return (pd.NA, pd.NA, pd.NA, pd.NA, pd.NA, pd.NA, pd.NA)
     # based on the manual, there are several multiplication factors
@@ -325,10 +366,20 @@ def parse_data(text, em_component, instrument, encoding="latin-1"):
     # according to manual, if short EM31 being used then divide inphase by 3.35
     if instrument == "EM31-SH":
         inphase /= 3.35
-    return meas_time, bits, meas_range2, meas_range3, conductivity_factor, apparent_conductivity, inphase
+    return (
+        meas_time,
+        bits,
+        meas_range2,
+        meas_range3,
+        conductivity_factor,
+        apparent_conductivity,
+        inphase,
+    )
 
 
-def extract_measurements(raw_data, epoch_ms, epoch_ts, em_component, instrument, encoding):
+def extract_measurements(
+    raw_data, epoch_ms, epoch_ts, em_component, instrument, encoding
+):
     """
     Given an in-memory list of raw EM31 data, attempt to parse the sensor measurement data
 
@@ -346,7 +397,10 @@ def extract_measurements(raw_data, epoch_ms, epoch_ts, em_component, instrument,
     # NB: "T" works for "auto" mode, but manual mode can include a "2"
     meas_idx = [idx for idx, line in enumerate(raw_data) if line.startswith("T")]
     meas_data = np.array(
-        [parse_data(raw_data[idx], em_component, instrument, encoding) for idx in meas_idx]
+        [
+            parse_data(raw_data[idx], em_component, instrument, encoding)
+            for idx in meas_idx
+        ]
     )
     meas_df = pd.DataFrame(
         data={
@@ -363,21 +417,27 @@ def extract_measurements(raw_data, epoch_ms, epoch_ts, em_component, instrument,
     # drop any malformed measurement data (except for appcond which might be truthfully NaN)
     n_nan_meas = len(meas_df.loc[pd.isna(meas_df["time_ms"])])
     if n_nan_meas > 0:
-        LOGGER.warning(f"Identified {n_nan_meas} malformed data rows. Dropping from final dataframe.")
-        meas_df = meas_df.dropna(subset=["time_ms", "flags", "range2", "range3", "c_factor", "inph"]).reset_index(drop=True)
+        LOGGER.warning(
+            f"Identified {n_nan_meas} malformed data rows. Dropping from final dataframe."
+        )
+        meas_df = meas_df.dropna(
+            subset=["time_ms", "flags", "range2", "range3", "c_factor", "inph"]
+        ).reset_index(drop=True)
     # Create measurement time stamps
     meas_df["time_relative"] = meas_df["time_ms"] - epoch_ms
     meas_df["time_ds"] = epoch_ts + pd.Series(
         [pd.Timedelta(milliseconds=float(rel)) for rel in meas_df["time_relative"]]
     )
     # in the CEMSI R31, there are very strange "time_relative" entries that are unsorted?
-    # we identify any negative timestamp diffs in sequential measurement rows and drop the offending row
-    tdiffs = meas_df['time_ds'].shift(-1) - meas_df['time_ds']
-    anomalous_tdiffs = tdiffs.loc[tdiffs < '00:00:00']
-    # WALRUS OPERATOR YEAH!
-    if (n_anomalous_tdiffs := len(anomalous_tdiffs)) > 0:
-        LOGGER.warning(f"Identified {n_anomalous_tdiffs} malformed (negative tdelta in sequential rows) timestamps. Dropping from final dataframe")
-        meas_df = meas_df.drop(anomalous_tdiffs.index).reset_index(drop=True)
+    if not meas_df["time_ds"].is_monotonic_increasing:
+        # we identify any negative timestamp diffs in sequential measurement rows and drop the offending row
+        mask = lis_mask(meas_df["time_ds"])
+        # WALRUS OPERATOR YEAH!
+        if (n_anomalous_tdiffs := len(mask[~mask])) > 0:
+            LOGGER.warning(
+                f"Identified {n_anomalous_tdiffs} malformed (negative tdelta in sequential rows) timestamps. Dropping from final dataframe"
+            )
+            meas_df = meas_df.iloc[mask].reset_index(drop=True)
     return meas_df
 
 
@@ -409,11 +469,11 @@ def parse_gps(gps_data, idx_of_em31):
         elif not gps_msg.latitude:
             # apparently .is_valid does not trigger False when msg.latitude = "N"
             return
-    except ValueError: # apparently .is_valid can trigger ValueError instead of just returning False?!
+    except ValueError:  # apparently .is_valid can trigger ValueError instead of just returning False?!
         LOGGER.warning(f"NMEA0183 validation failure with line {idx_of_em31}")
-        LOGGER.debug(f"{gps_data!r}")        
+        LOGGER.debug(f"{gps_data!r}")
         return
-    except AttributeError: # apparently not all NMEA0183 objects have .is_valid attr?!
+    except AttributeError:  # apparently not all NMEA0183 objects have .is_valid attr?!
         pass
     return gps_msg
 
@@ -437,7 +497,9 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
         # extract only the gps messages from the data file contents
         gps_data = [raw_data[start:end] for start, end in zip(gps_starts, gps_ends)]
     except AssertionError:
-        LOGGER.warning(f"N of GPS message-start chars ({len(gps_starts)}) does not equal N of GPS message-end chars ({len(gps_ends)}). Attempting to recover...")
+        LOGGER.warning(
+            f"N of GPS message-start chars ({len(gps_starts)}) does not equal N of GPS message-end chars ({len(gps_ends)}). Attempting to recover..."
+        )
         # we use the smaller of the two sizes, because it seems likely we would have to drop the data from the larger size anyway
         gps_data = []
         if len(gps_starts) > len(gps_ends):
@@ -446,7 +508,7 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
                 # walk backwards in raw_data from current end_idx, looking for gps_start char
                 for line in raw_data[:end_idx][::-1]:
                     if line.startswith("@"):
-                        chunk = raw_data[raw_data.index(line):end_idx]
+                        chunk = raw_data[raw_data.index(line) : end_idx]
                         # we don't even want to try recovering if the gps chunk isn't less than expected length
                         if len(chunk) <= 6:
                             gps_data.append(chunk)
@@ -461,7 +523,7 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
                 # walk forwards in raw_data from current start_idx, looking for gps_end char
                 for line in raw_data[start_idx:]:
                     if line.startswith("!"):
-                        chunk = raw_data[start_idx:raw_data.index(line)]
+                        chunk = raw_data[start_idx : raw_data.index(line)]
                         # we don't even want to try recovering if the gps chunk isn't less than expected length
                         if len(chunk) <= 6:
                             gps_data.append(chunk)
@@ -477,7 +539,9 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
         if any(line.startswith("T") for line in data)
     ]
     if len(bad_logs_idx) != 0:
-        LOGGER.warning(f"Detected {len(bad_logs_idx)} instances where EM31 data overrides GPS data")
+        LOGGER.warning(
+            f"Detected {len(bad_logs_idx)} instances where EM31 data overrides GPS data"
+        )
         for bad_idx in bad_logs_idx:
             em31_line_idx = [
                 gps_data[bad_idx].index(line)
@@ -511,7 +575,9 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
     gga_idx = [idx for idx in range(len(nmea)) if isinstance(nmea[idx], pynmea2.GGA)]
     # if no GGA NMEA messages in data file, raise error
     if len(gga_idx) == 0:
-        raise EM31GPSError("No valid GPS positioning data ($GNGGA) detected in file. Aborting...")
+        raise EM31GPSError(
+            "No valid GPS positioning data ($GNGGA) detected in file. Aborting..."
+        )
     gga_msgs = [nmea[idx] for idx in gga_idx]
     # need to add the gps_time to the epoch from EM31 header
     gga_times = [
@@ -541,7 +607,9 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
         assert len(rmc_idx) == len(gga_idx)
         use_rmc = True
     except AssertionError:
-        LOGGER.warning(f"n_RMC ({len(rmc_idx)}) does not equal n_GGA ({len(gga_msgs)}) -> omitting sog/cmg from output")
+        LOGGER.warning(
+            f"n_RMC ({len(rmc_idx)}) does not equal n_GGA ({len(gga_msgs)}) -> omitting sog/cmg from output"
+        )
         use_rmc = False
     if use_rmc:
         rmc_msgs = [nmea[idx] for idx in rmc_idx]
@@ -604,14 +672,20 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
     return subset
 
 
-def thickness(app_cond, inst_height, intercept=HAAS_2017_INTERCEPT, amplitude=HAAS_2017_AMPLITUDE, change_rate=HAAS_2017_CHANGE_RATE):
+def thickness(
+    app_cond,
+    inst_height,
+    intercept=HAAS_2017_INTERCEPT,
+    amplitude=HAAS_2017_AMPLITUDE,
+    change_rate=HAAS_2017_CHANGE_RATE,
+):
     """
     Estimate total thickness from apparent conductivity applied through transformation equation
     discussed in Haas et al 1997 http://hdl.handle.net/10013/epic.11729.d001
 
     apparent_conductivity = intercept + amplitude * exp(change_rate * ice_thickness)
 
-    Since we have observations for apparent_conductivity, we invert the above equation to 
+    Since we have observations for apparent_conductivity, we invert the above equation to
     calculate thickness (accounting for instrument height above surface)
 
     ice_thickness = (log((apparent_conductivity - intercept) / amplitude) / change_rate) - inst_height
@@ -625,7 +699,7 @@ def thickness(app_cond, inst_height, intercept=HAAS_2017_INTERCEPT, amplitude=HA
 
     output:
         ice_thickness: ice thickness estimates inverted via EM31-observed apparent conductivity
-    """    
+    """
     # modify the instrument measurements using the coefficients
     mod_app_cond = (app_cond - intercept) / amplitude
     # fill negative apparent conductivity with np.nan to avoid np.log warnings
@@ -651,7 +725,7 @@ if __name__ == "__main__":
         )
     )
     LOGGER.addHandler(console_log)
-    LOGGER.setLevel(logging.DEBUG)
+    LOGGER.setLevel(logging.INFO)
 
     src_dir = Path("./data/em31")
     dst_dir = Path("./data/output")
@@ -666,6 +740,6 @@ if __name__ == "__main__":
         LOGGER.info(f"Processing {data_file.resolve()} (~{data_size_MB:.2f} MB)")
         df = read_data(data_file)
         LOGGER.info("Calculating ice thickness using default HAAS_2017 coefficients")
-        df['thickness_HAAS2017'] = thickness(df['appcond'], 0.15)
+        df["thickness_HAAS2017"] = thickness(df["appcond"], 0.15)
         df.to_csv(target, index=False, na_rep="NaN")
         LOGGER.info(f"Saved to CSV: {target.resolve()}")

@@ -715,8 +715,6 @@ if __name__ == "__main__":
     """
     If this file is run, attempt to process everything in ./data/em31/ with console-logging
     """
-    from pathlib import Path
-
     console_log = logging.StreamHandler()
     console_log.setFormatter(
         logging.Formatter(

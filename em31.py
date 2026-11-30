@@ -90,7 +90,7 @@ def get_measurements_before_after_comment(
         before = None
         after = measurement_indices[list_idx]
     # same idea if it is at the very end (without any subsequent measurements)
-    elif list_idx == len(measurement_indices) - 1:
+    elif list_idx == len(measurement_indices):
         before = measurement_indices[list_idx - 1]
         after = None
     else:

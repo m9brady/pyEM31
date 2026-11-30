@@ -21,9 +21,9 @@ LOGGER.addHandler(logging.NullHandler())
 # These coefficients are used for estimating ice thickness from measured apparent conductivity
 # are derived from Haas et. al (2017): http://dx.doi.org/10.1002/2017GL075434
 # Supplementary figure S2
-HAAS_2017_INTERCEPT = 13.404
-HAAS_2017_AMPLITUDE = 1366.4
-HAAS_2017_CHANGE_RATE = -0.98229
+HAAS_2017_BACKGROUND_CONDUCTIVITY = 13.404
+HAAS_2017_SIGNAL_AMPLITUDE = 1366.4
+HAAS_2017_ATTENUATION_RATE = 0.98229
 
 # in Pandas 3.0+ the default timestamp resolution is MICROseconds
 if int(pd.__version__.split(".")[0]) >= 3:
@@ -675,37 +675,41 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
 def thickness(
     app_cond,
     inst_height,
-    intercept=HAAS_2017_INTERCEPT,
-    amplitude=HAAS_2017_AMPLITUDE,
-    change_rate=HAAS_2017_CHANGE_RATE,
+    background_conductivity=HAAS_2017_BACKGROUND_CONDUCTIVITY,
+    signal_amplitude=HAAS_2017_SIGNAL_AMPLITUDE,
+    attenuation_rate=HAAS_2017_ATTENUATION_RATE,
 ):
     """
     Estimate total thickness from apparent conductivity applied through transformation equation
     discussed in Haas et al 1997 http://hdl.handle.net/10013/epic.11729.d001
 
-    apparent_conductivity = intercept + amplitude * exp(change_rate * ice_thickness)
+    apparent_conductivity = background_conductivity + signal_amplitude * exp(-attenuation_rate * ice_thickness)
 
     Since we have observations for apparent_conductivity, we invert the above equation to
     calculate thickness (accounting for instrument height above surface)
 
-    ice_thickness = (log((apparent_conductivity - intercept) / amplitude) / change_rate) - inst_height
+    ice_thickness = (
+        log(
+            (apparent_conductivity - background_conductivity) / signal_amplitude
+        ) / -attenuation_rate
+    ) - inst_height
 
     input:
         app_cond: apparent conductivity from EM31 instrument (appcond column from em31 dataframe)
         inst_height: height of the instrument above the surface (meters)
-        intercept: the baseline conductivity with no ice present (default use HAAS_2017)
-        amplitude: amount by which conductivity changes due to presence of ice (default use HAAS_2017)
-        change_rate: rate at which conductivity changes with changes in ice thickness (default use HAAS_2017)
+        background_conductivity: the baseline conductivity with no ice present (default use HAAS_2017)
+        signal_amplitude: amount by which conductivity changes due to presence of ice (default use HAAS_2017)
+        attenuation_rate: rate at which conductivity changes with changes in ice thickness (default use HAAS_2017)
 
     output:
         ice_thickness: ice thickness estimates inverted via EM31-observed apparent conductivity
     """
     # modify the instrument measurements using the coefficients
-    mod_app_cond = (app_cond - intercept) / amplitude
-    # fill negative apparent conductivity with np.nan to avoid np.log warnings
-    mod_app_cond[mod_app_cond < 0] = np.nan
-    # estimate total thickness from instrument
-    ice_thickness = np.log(mod_app_cond) / change_rate
+    mod_app_cond = (app_cond - background_conductivity) / signal_amplitude
+    # fill 0/negative values with np.nan to avoid np.log warnings
+    mod_app_cond[mod_app_cond <= 0] = np.nan
+    # estimate total thickness from instrument (note the sign-change for attenuation_rate)
+    ice_thickness = np.log(mod_app_cond) / -attenuation_rate
     # adjust thickness for instrument height above surface
     ice_thickness -= inst_height
     return ice_thickness
@@ -730,7 +734,7 @@ if __name__ == "__main__":
     src_dir.mkdir(exist_ok=True)
     dst_dir.mkdir(exist_ok=True)
     for data_file in sorted(src_dir.rglob("???????*.?31")):
-        target = dst_dir / f"{data_file.stem}.ttem.csv"
+        target = dst_dir / f"{data_file.stem}.HAAS_2017_thickness.csv"
         if target.exists():
             LOGGER.info(f"Skipping existing file: {target.resolve()}")
             continue

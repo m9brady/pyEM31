@@ -50,7 +50,7 @@ from em31 import read_data, thickness
 df = read_data('./data/em31/datafile.R31', gps_tol=1, encoding='latin-1')
 # inst_height: height of instrument above surface (meters?)
 # intercept, amplitude, change_rate: components of transformation equation (Haas 2017 components shown below)
-df['thickness'] = thickness(app_cond=df['appcond'], inst_height=0.15, intercept=13.404, amplitude=1366.4, change_rate=-0.98229)
+df['thickness'] = thickness(app_cond=df['appcond'], inst_height=0.15, intercept=13.404, amplitude=1366.4, change_rate=0.98229)
 ```
 
 

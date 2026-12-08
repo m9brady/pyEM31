@@ -145,7 +145,7 @@ def read_data(filename, gps_tol=1, encoding="latin-1"):
         assert file_label == filename.stem
     except AssertionError:
         LOGGER.warning(
-            f"Filename/Internal label mismatch for file {filename.resolve()}: {filename.stem!r} vs {file_label!r}"
+            f"Filename/Internal label mismatch for file {filename}: {filename.stem!r} vs {file_label!r}"
         )
     tws = header_2[11:18]  # Time/Wheel/Samples depends on survey_mode
     if survey_mode in ["auto", "wheel"]:
@@ -250,8 +250,9 @@ def interpolate_gps(gps_df, projected_crs=3413, resample_freq_seconds=1e-3):
     xs, ys = trans.transform(gps_df["lon"], gps_df["lat"])
     # NB: for longer datafiles and smaller resample_freq_seconds this could
     # produce gigantic tables
+    cols = ["lon", "lat", "time_sys", "sog", "cmg"]
     interp_df = (
-        gps_df[["lon", "lat", "time_sys"]]
+        gps_df[cols]
         .assign(lon=xs, lat=ys)
         .set_index("time_sys")
         .resample(f"{resample_freq_seconds:f}s")
@@ -600,6 +601,25 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
             for tstamp, msg in zip(gga_times, gga_msgs)
         ]
     )
+    # edge cases where some gps message contents are empty
+    # nsats replace with 00
+    gga_data[:, 3] = np.where(gga_data[:, 3] == "", "00", gga_data[:, 3])
+    # hdop replace with NaN
+    gga_data[:, 4] = np.where(gga_data[:, 4] == "", np.nan, gga_data[:, 4])
+    gps_df = pd.DataFrame(
+        data={
+            "time_sys": pd.to_datetime(gga_data[:, 0]).astype("datetime64[ns]"),
+            "time_gps": pd.Series(gga_data[:, 1]),
+            "fix": pd.Series(gga_data[:, 2], dtype=PD_UINT8),
+            "nsats": pd.Series(gga_data[:, 3], dtype=PD_UINT16),
+            "hdop": pd.Series(gga_data[:, 4], dtype=PD_FLOAT32),
+            "alt": pd.Series(gga_data[:, 5], dtype=PD_FLOAT32),
+            "lat": pd.Series(gga_data[:, 6], dtype=PD_FLOAT64),
+            "lat_dir": pd.Series(gga_data[:, 7], dtype=PD_STR),
+            "lon": pd.Series(gga_data[:, 8], dtype=PD_FLOAT64),
+            "lon_dir": pd.Series(gga_data[:, 9], dtype=PD_STR),
+        }
+    )
     # attempt to use RMC (Position, velocity and time) messages for the useful speed-over-ground/course-made-good
     # https://receiverhelp.trimble.com/alloy-gnss/en-us/NMEA-0183messages_RMC.html
     rmc_idx = [idx for idx in range(len(nmea)) if isinstance(nmea[idx], pynmea2.RMC)]
@@ -608,7 +628,7 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
         use_rmc = True
     except AssertionError:
         LOGGER.warning(
-            f"n_RMC ({len(rmc_idx)}) does not equal n_GGA ({len(gga_msgs)}) -> omitting sog/cmg from output"
+            f"n_RMC ({len(rmc_idx)}) does not equal n_GGA ({len(gga_msgs)}) -> attempting to infer sog"
         )
         use_rmc = False
     if use_rmc:
@@ -641,36 +661,37 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
                 for msg in rmc_msgs
             ]
         )
-    # edge cases where some gps message contents are empty
-    # nsats replace with 00
-    gga_data[:, 3] = np.where(gga_data[:, 3] == "", "00", gga_data[:, 3])
-    # hdop replace with NaN
-    gga_data[:, 4] = np.where(gga_data[:, 4] == "", np.nan, gga_data[:, 4])
-    gps_df = pd.DataFrame(
-        data={
-            "time_sys": pd.to_datetime(gga_data[:, 0]).astype("datetime64[ns]"),
-            "time_gps": pd.Series(gga_data[:, 1]),
-            "fix": pd.Series(gga_data[:, 2], dtype=PD_UINT8),
-            "nsats": pd.Series(gga_data[:, 3], dtype=PD_UINT16),
-            "hdop": pd.Series(gga_data[:, 4], dtype=PD_FLOAT32),
-            "alt": pd.Series(gga_data[:, 5], dtype=PD_FLOAT32),
-            "lat": pd.Series(gga_data[:, 6], dtype=PD_FLOAT64),
-            "lat_dir": pd.Series(gga_data[:, 7], dtype=PD_STR),
-            "lon": pd.Series(gga_data[:, 8], dtype=PD_FLOAT64),
-            "lon_dir": pd.Series(gga_data[:, 9], dtype=PD_STR),
-        }
-    )
-    # return only a subset of columns based on Josh's prior work
-    cols = ["lat", "lon", "time_gps", "time_sys"]
-    if use_rmc:
-        gps_df["sog"] = pd.Series(rmc_data[:, 6], dtype=PD_FLOAT32)
-        gps_df["cmg"] = pd.Series(rmc_data[:, 7], dtype=PD_FLOAT32)
-        cols.extend(["sog", "cmg"])
+        sog = rmc_data[:, 6]
+        cmg = rmc_data[:, 7]
+    else:
+        # we attempt to infer sog from gga data and leave cmg as NaN to indicate sog has been inferred
+        slats = gps_df['lat'].values
+        slons = gps_df['lon'].values
+        elats = gps_df['lat'].shift(-1).values
+        elons = gps_df['lon'].shift(-1).values
+        distances_m = haversine_distance(slats, slons, elats, elons)
+        tdeltas_s = (gps_df['time_sys'].shift(-1) - gps_df['time_sys']).dt.total_seconds()
+        # convert to knots
+        sog = (distances_m / tdeltas_s) * 1.94384
+        cmg = np.full_like(sog, np.nan)
+    # insert the rmc or inferred cog/cmg
+    gps_df["sog"] = pd.Series(sog, dtype=PD_FLOAT32)
+    gps_df["cmg"] = pd.Series(cmg, dtype=PD_FLOAT32)
+    # return only a subset of columns based on Josh's prior work plus sog/cmg
+    cols = ["lat", "lon", "time_gps", "time_sys", "sog", "cmg"]
     # isolate only the records with 0 < gps_quality < 6
     # different types of GGA quality indicators: https://receiverhelp.trimble.com/alloy-gnss/en-us/NMEA-0183messages_GGA.html
     subset = gps_df.loc[(gps_df["fix"] > 0) & (gps_df["fix"] < 6), cols]
     return subset
 
+def haversine_distance(slat, slon, elat, elon):
+    """Calculate great-circle distance (meters) given starting/ending latlon points"""
+    slat, slon, elat, elon = map(np.radians, [slat, slon, elat, elon])
+    dlat = elat - slat
+    dlon = elon - slon
+    a = np.sin(dlat / 2.0)**2 + np.cos(slat) * np.cos(elat) * np.sin(dlon / 2.0)**2
+    c = 2 * np.arctan2(np.sqrt(a), np.sqrt(1 - a))
+    return c * 6371000 # m
 
 def thickness(
     app_cond,

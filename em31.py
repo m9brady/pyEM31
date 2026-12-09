@@ -250,7 +250,7 @@ def interpolate_gps(gps_df, projected_crs=3413, resample_freq_seconds=1e-3):
     xs, ys = trans.transform(gps_df["lon"], gps_df["lat"])
     # NB: for longer datafiles and smaller resample_freq_seconds this could
     # produce gigantic tables
-    cols = ["lon", "lat", "time_sys", "sog", "cmg"]
+    cols = ["lon", "lat", "time_sys", "UTC_GGA_time", "sog", "cmg"]
     interp_df = (
         gps_df[cols]
         .assign(lon=xs, lat=ys)
@@ -584,11 +584,15 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
     gga_times = [
         epoch_ts + timedelta(milliseconds=gps_times[idx] - epoch_ms) for idx in gga_idx
     ]
+    # to produce interpolateable datetimes from the GGA timestamps, we use the day/month/year from gga_times
+    measurement_date = list({datetime.strptime(f'{t.year}-{str(t.month).zfill(2)}-{str(t.day).zfill(2)}', '%Y-%m-%d').date() for t in gga_times})
+    # we don't expect datafiles to span >1 day
+    assert len(measurement_date) == 1
     gga_data = np.array(
         [
             (
                 tstamp,
-                msg.timestamp,
+                datetime.combine(measurement_date[0], msg.timestamp),
                 msg.gps_qual,
                 msg.num_sats,
                 msg.horizontal_dil,  # Horizontal Dilution of Precision (HDOP)
@@ -608,8 +612,8 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
     gga_data[:, 4] = np.where(gga_data[:, 4] == "", np.nan, gga_data[:, 4])
     gps_df = pd.DataFrame(
         data={
-            "time_sys": pd.to_datetime(gga_data[:, 0]).astype("datetime64[ns]"),
-            "time_gps": pd.Series(gga_data[:, 1]),
+            "time_sys": pd.to_datetime(gga_data[:, 0]),
+            "UTC_GGA_time": pd.to_datetime(gga_data[:, 1]),
             "fix": pd.Series(gga_data[:, 2], dtype=PD_UINT8),
             "nsats": pd.Series(gga_data[:, 3], dtype=PD_UINT16),
             "hdop": pd.Series(gga_data[:, 4], dtype=PD_FLOAT32),
@@ -678,7 +682,7 @@ def extract_gps(raw_data, epoch_ms, epoch_ts):
     gps_df["sog"] = pd.Series(sog, dtype=PD_FLOAT32)
     gps_df["cmg"] = pd.Series(cmg, dtype=PD_FLOAT32)
     # return only a subset of columns based on Josh's prior work plus sog/cmg
-    cols = ["lat", "lon", "time_gps", "time_sys", "sog", "cmg"]
+    cols = ["lat", "lon", "UTC_GGA_time", "time_sys", "sog", "cmg"]
     # isolate only the records with 0 < gps_quality < 6
     # different types of GGA quality indicators: https://receiverhelp.trimble.com/alloy-gnss/en-us/NMEA-0183messages_GGA.html
     subset = gps_df.loc[(gps_df["fix"] > 0) & (gps_df["fix"] < 6), cols]
